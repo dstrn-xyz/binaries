@@ -1,0 +1,13 @@
+# build artifacts
+.obj/
+dfws_version.h
+*.node
+.node_headers/
+.node_headers.tar.gz
+
+# editor
+.vscode/
+
+# os
+.DS_Store
+**/.DS_Store

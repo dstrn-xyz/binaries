@@ -1,0 +1,168 @@
+name: prebuild
+
+on:
+  push:
+    tags:
+      - "v*"
+  repository_dispatch:
+    types: [build-binaries]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: macos-${{ matrix.arch }} / node-${{ matrix.node }}
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - arm64
+          - x64
+        node:
+          - "22"
+          - "23"
+          - "24"
+          - "25"
+          - "26"
+        include:
+          - arch: arm64
+            runs_on: macos-latest
+            target_arch: arm64
+          - arch: x64
+            runs_on: macos-26-intel
+            target_arch: x64
+    steps:
+      - uses: actions/checkout@v4
+      - name: use node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: build addon (macos)
+        run: |
+          node src/build.mjs
+          ls -la dist/
+      - name: test addon (macos)
+        run: node --test tests/transport.test.js
+      - name: upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dfws-darwin-${{ matrix.target_arch }}-node${{ matrix.node }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-linux:
+    name: linux-${{ matrix.arch }} / node-${{ matrix.node }}
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - x64
+          - arm64
+        node:
+          - "22"
+          - "23"
+          - "24"
+          - "25"
+          - "26"
+        include:
+          - arch: x64
+            runs_on: ubuntu-latest
+            target_arch: x64
+          - arch: arm64
+            runs_on: ubuntu-24.04-arm
+            target_arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - name: use node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: install linux toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 ninja-build
+          command -v g++ && command -v cc
+      - name: build addon (linux)
+        run: |
+          node src/build.mjs
+          ls -la dist/
+      - name: test addon (linux)
+        run: node --test tests/transport.test.js
+      - name: upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dfws-linux-${{ matrix.target_arch }}-node${{ matrix.node }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    name: windows-latest / node-${{ matrix.node }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node:
+          - "22"
+          - "23"
+          - "24"
+          - "25"
+          - "26"
+    steps:
+      - uses: actions/checkout@v4
+      - name: use node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: setup msvc toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: run build (windows)
+        shell: cmd
+        run: |
+          node src\build.mjs
+          if errorlevel 1 exit /b 1
+          dir dist
+      - name: test addon (windows)
+        shell: cmd
+        run: |
+          node --test --test-name-pattern "exports addon symbols|constructs app instance|closeAsync" tests\transport.test.js
+          if errorlevel 1 exit /b 1
+      - name: upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dfws-win32-x64-node${{ matrix.node }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: release
+    needs: [build-macos, build-linux, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: collect .node files
+        run: |
+          mkdir -p release
+          find artifacts -type f -name '*.node' -exec cp {} release/ \;
+          ls -la release
+
+      - name: create or update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.client_payload.version || github.ref_name }}
+          name: prebuilt dfws addons (${{ github.event.client_payload.version || github.ref_name }})
+          generate_release_notes: true
+          files: release/*.node

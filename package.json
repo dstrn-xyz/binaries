@@ -1,0 +1,29 @@
+{
+  "name": "@dstrn/binaries",
+  "version": "0.21.0",
+  "description": "transport addon for dframework",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./build": "./src/build.mjs",
+    "./install": "./src/install.mjs"
+  },
+  "scripts": {
+    "build": "node src/build.mjs",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "dframework",
+    "uwebsockets",
+    "native",
+    "addon",
+    "transport"
+  ],
+  "author": "dstrn",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
