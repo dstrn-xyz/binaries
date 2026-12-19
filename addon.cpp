@@ -708,6 +708,7 @@ struct UrlCacheEntry {
 
 struct DfwContext {
     Isolate *isolate;
+    uv_loop_t *loop = nullptr;
     UniquePersistent<Object> resTemplate;
     UniquePersistent<Object> sslResTemplate;
     UniquePersistent<Object> reqTemplate;
@@ -865,8 +866,7 @@ static void scheduleDeferredAppClose(DfwContext *ctx, uWS::TemplatedApp<SSL> *ap
     deferred->ctx = ctx;
     deferred->app = app;
     ctx->deferredCloses.push_back(deferred);
-    uv_loop_t *loop = node::GetCurrentEventLoop(ctx->isolate);
-    uv_idle_init(loop, &deferred->idle);
+    uv_idle_init(ctx->loop, &deferred->idle);
     deferred->idle.data = deferred;
     uv_unref((uv_handle_t *)&deferred->idle);
     uv_idle_start(&deferred->idle, deferred_app_close_cb);
@@ -888,12 +888,12 @@ static void app_weak_cb(const WeakCallbackInfo<AppRef<SSL>> &data) {
         vec.erase(std::remove(vec.begin(), vec.end(), (uWS::App *)app), vec.end());
     }
 
-    uv_loop_t *loop = node::GetCurrentEventLoop(ctx->isolate);
+    /* ctx loop is captured at init because weak callbacks may run without a current event loop */
     auto *deferred = new DeferredAppClose<SSL>();
     deferred->ctx = ctx;
     deferred->app = (uWS::TemplatedApp<SSL> *)app;
     ctx->deferredCloses.push_back(deferred);
-    uv_idle_init(loop, &deferred->idle);
+    uv_idle_init(ctx->loop, &deferred->idle);
     deferred->idle.data = deferred;
     uv_unref((uv_handle_t *)&deferred->idle);
     uv_idle_start(&deferred->idle, deferred_app_close_cb);
@@ -1330,8 +1330,7 @@ static void scheduleCloseAsyncCallback(Isolate *isolate, DfwContext *ctx, Local<
     data->ctx = ctx;
     if (ctx) ctx->closeAsyncPending.push_back(data);
 
-    uv_loop_t *loop = node::GetCurrentEventLoop(isolate);
-    uv_idle_init(loop, &data->idle);
+    uv_idle_init(ctx->loop, &data->idle);
     data->idle.data = data;
     uv_idle_start(&data->idle, close_async_cb);
 }
@@ -1693,10 +1692,12 @@ static void us_socket_local_port_fn(const FunctionCallbackInfo<Value> &args) {
 extern "C" NODE_MODULE_EXPORT void
 NODE_MODULE_INITIALIZER(Local<Object> exports, Local<Value> module, Local<Context> context) {
     Isolate *isolate = Isolate::GetCurrent();
-    uWS::Loop::get(node::GetCurrentEventLoop(isolate));
+    uv_loop_t *loop = node::GetCurrentEventLoop(isolate);
+    uWS::Loop::get(loop);
 
     DfwContext *ctx = new DfwContext;
     ctx->isolate = isolate;
+    ctx->loop = loop;
     ctx->strMethodGet.Reset(isolate, str(isolate, "GET"));
     ctx->strMethodPost.Reset(isolate, str(isolate, "POST"));
     ctx->strMethodHead.Reset(isolate, str(isolate, "HEAD"));
